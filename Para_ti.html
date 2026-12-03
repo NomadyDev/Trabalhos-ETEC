@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Para o meu amor</title>
+<style>
+  :root { box-sizing: border-box; padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
+  html, body { height: 100%; margin: 0; background: #000; overflow: hidden; }
+  body { font-family: "Courier New", Courier, ui-monospace, monospace; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; background: #000; }
+  #msg {
+    position: fixed; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom, 0px) + 22px);
+    text-align: center; color: #ff7eb6; font-size: clamp(12px, 2.6vw, 16px); letter-spacing: .06em;
+    text-shadow: 0 0 8px rgba(255,90,160,.55); transition: opacity 1.2s ease; opacity: 0; padding: 0 16px;
+  }
+  #msg.on { opacity: 1; }
+  #heart { display: inline-block; color: #ff3d7f; animation: beat 1.2s ease-in-out infinite; }
+  @keyframes beat { 0%,100% { transform: scale(1); } 15% { transform: scale(1.35); } 30% { transform: scale(1); } 45% { transform: scale(1.2); } }
+  @media (prefers-reduced-motion: reduce) { #heart { animation: none; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="msg"><span id="t"></span> <span id="heart">♥</span></div>
+<script>
+(function () {
+  var cv = document.getElementById('c'), ctx = cv.getContext('2d');
+  var W, H, dpr, fs, cw, ch, cols, rows, stars = [];
+
+  // ---------- geometry ----------
+  var P = []; // {x,y,z,nx,ny,nz,r,g,b,k}  k: 0 petal, 1 green
+  function norm(v) { var l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0]/l, v[1]/l, v[2]/l]; }
+  function cross(a, b) { return [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]; }
+  var seed = 7; function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
+
+  function flower(c, R, col, n) {
+    var d = norm([c[0], c[1] - 0.15, c[2]]);
+    var u = norm(cross(d, Math.abs(d[1]) > .9 ? [1,0,0] : [0,1,0]));
+    var v = cross(d, u);
+    for (var i = 0; i < n; i++) {
+      var t = i / n, phi = Math.acos(1 - t * 1.85), th = i * 2.399963;
+      var rr = R * (0.55 + 0.45 * t) * (1 + 0.1 * Math.sin(th * 3 + t * 9));
+      var lx = Math.sin(phi) * Math.cos(th), ly = Math.sin(phi) * Math.sin(th), lz = Math.cos(phi);
+      var nx = u[0]*lx + v[0]*ly + d[0]*lz, ny = u[1]*lx + v[1]*ly + d[1]*lz, nz = u[2]*lx + v[2]*ly + d[2]*lz;
+      var sh = 0.55 + 0.45 * t;
+      P.push({ x: c[0] + nx*rr, y: c[1] + ny*rr, z: c[2] + nz*rr, nx: nx, ny: ny, nz: nz,
+               r: col[0]*sh, g: col[1]*sh, b: col[2]*sh, k: 0 });
+    }
+  }
+  var pink = [255,105,180], hot = [255,55,140], red = [236,28,62], lite = [255,170,205], coral = [255,95,95], gold = [255,214,70];
+  flower([0, 1.2, 0], 0.46, red, 330);
+  var ring = [pink, hot, lite, coral, red, pink];
+  for (var i = 0; i < 6; i++) {
+    var a = i / 6 * Math.PI * 2 + 0.3;
+    flower([Math.cos(a) * 0.74, 0.88 + 0.05 * Math.sin(a * 2), Math.sin(a) * 0.74], 0.36, ring[i], 230);
+  }
+  for (i = 0; i < 6; i++) { // little yellow buds between blooms
+    a = i / 6 * Math.PI * 2 + 0.3 + Math.PI / 6;
+    flower([Math.cos(a) * 0.98, 0.98 + 0.12 * (i % 2), Math.sin(a) * 0.98], 0.15, gold, 40);
+  }
+  // stems converging
+  var bottom = [0, -1.75, 0];
+  var tops = [[0,1.0,0]];
+  for (i = 0; i < 6; i++) { a = i / 6 * Math.PI * 2 + 0.3; tops.push([Math.cos(a) * 0.6, 0.7, Math.sin(a) * 0.6]); }
+  tops.forEach(function (tp) {
+    for (var s = 0; s <= 1; s += 0.012) {
+      var x = tp[0] * (1 - s) + bottom[0] * s, y = tp[1] * (1 - s) + bottom[1] * s, z = tp[2] * (1 - s) + bottom[2] * s;
+      var tilt = norm([tp[0], 0, tp[2]]);
+      P.push({ x: x, y: y, z: z, nx: tilt[0], ny: 0.2, nz: tilt[2], r: 60, g: 190, b: 90, k: 1 });
+    }
+  });
+  // leaf sprigs
+  function leaf(y, ang, L, wd) {
+    var dir = [Math.cos(ang), 0.35, Math.sin(ang)], per = norm(cross(dir, [0,1,0]));
+    var nrm = norm(cross(dir, per)), cy = y;
+    var scl = Math.max(0.08, 0.5 - (0.5 - 0.0) * ((0.9 - y) / 2.6) * 0.85);
+    for (var s = 0; s <= 1; s += 0.04) for (var w = -1; w <= 1; w += 0.34) {
+      var half = Math.sin(Math.PI * s) * wd;
+      P.push({ x: dir[0]*s*L + per[0]*w*half + 0.02*Math.cos(ang), y: cy + dir[1]*s*L - s*s*0.18 + per[1]*w*half,
+               z: dir[2]*s*L + per[2]*w*half, nx: nrm[0], ny: nrm[1], nz: nrm[2],
+               r: 40 + 40*s, g: 170 + 40*s, b: 70, k: 1 });
+    }
+  }
+  var ly = [-0.15, -0.45, -0.75, -1.05, -0.3, -0.9], la = [0.4, 2.4, 4.3, 1.2, 3.4, 5.3];
+  for (i = 0; i < 6; i++) leaf(ly[i], la[i], 0.7 - i * 0.04, 0.17);
+  // lower calyx leaves under the bloom
+  for (i = 0; i < 5; i++) leaf(0.5, i / 5 * Math.PI * 2 + 0.5, 0.55, 0.12);
+
+  // ---------- render ----------
+  var L = norm([-0.45, 0.6, 0.65]);
+  var ramp = ' .,:;ox%#@';
+  var zb, chb, rb, gb, bb;
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = W * dpr; cv.height = H * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    fs = Math.max(9, Math.min(15, Math.round(W / 85)));
+    ctx.font = fs + 'px "Courier New", Courier, monospace';
+    ctx.textBaseline = 'top';
+    cw = fs * 0.6; ch = fs * 1.0;
+    cols = Math.ceil(W / cw); rows = Math.ceil(H / ch);
+    zb = new Float32Array(cols * rows); chb = new Array(cols * rows);
+    rb = new Uint8Array(cols * rows); gb = new Uint8Array(cols * rows); bb = new Uint8Array(cols * rows);
+    stars = [];
+    var ns = Math.floor(cols * rows / 38), sc = ['.', '·', '*', '+', '.'];
+    for (var i = 0; i < ns; i++) {
+      stars.push({ x: Math.floor(Math.random() * cols), y: Math.floor(Math.random() * rows),
+                   c: sc[i % 5], p: Math.random() * 6.28, sp: 0.6 + Math.random() * 1.8, pk: Math.random() < 0.4 });
+    }
+  }
+
+  function frame(ms) {
+    var t = ms / 1000;
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+    // stars
+    for (var i = 0; i < stars.length; i++) {
+      var s = stars[i], tw = 0.5 + 0.5 * Math.sin(t * s.sp + s.p);
+      if (tw < 0.15) continue;
+      ctx.fillStyle = s.pk ? 'rgba(255,150,200,' + tw.toFixed(2) + ')' : 'rgba(255,255,255,' + (tw * 0.85).toFixed(2) + ')';
+      ctx.fillText(s.c, s.x * cw, s.y * ch);
+    }
+    // bouquet
+    zb.fill(-1e9); for (i = 0; i < chb.length; i++) chb[i] = null;
+    var ay = t * 0.42, ax = 0.16 + 0.1 * Math.sin(t * 0.3);
+    var cy_ = Math.cos(ay), sy = Math.sin(ay), cx = Math.cos(ax), sx = Math.sin(ax);
+    var S = Math.min(H * 0.26, W * 0.3), cxp = W / 2, cyp = H * 0.43, D = 5.5;
+    for (i = 0; i < P.length; i++) {
+      var p = P[i];
+      var x1 = p.x * cy_ + p.z * sy, z1 = -p.x * sy + p.z * cy_;
+      var y2 = p.y * cx - z1 * sx, z2 = p.y * sx + z1 * cx;
+      var nx1 = p.nx * cy_ + p.nz * sy, nz1 = -p.nx * sy + p.nz * cy_;
+      var ny2 = p.ny * cx - nz1 * sx, nz2 = p.ny * sx + nz1 * cx;
+      var f = D / (D + z2 * -1 + 0.0001); // nearer (z2>0 toward viewer) appears larger
+      f = D / (D - z2);
+      var px = cxp + x1 * S * f, py = cyp - y2 * S * f;
+      var gx = Math.floor(px / cw), gy = Math.floor(py / ch);
+      if (gx < 0 || gy < 0 || gx >= cols || gy >= rows) continue;
+      var idx = gy * cols + gx;
+      if (z2 <= zb[idx]) continue;
+      var dot = nx1 * L[0] + ny2 * L[1] + nz2 * L[2];
+      if (p.k === 1) dot = Math.abs(dot);
+      var lum = Math.max(0, Math.min(1, 0.25 + 0.85 * dot + 0.12 * z2));
+      zb[idx] = z2;
+      chb[idx] = ramp[Math.max(1, Math.min(ramp.length - 1, Math.floor(lum * ramp.length)))];
+      if (p.k === 1 && lum < 0.35) chb[idx] = (gx + gy) % 2 ? '/' : '|';
+      var m = 0.45 + 0.85 * lum;
+      rb[idx] = Math.min(255, p.r * m); gb[idx] = Math.min(255, p.g * m); bb[idx] = Math.min(255, p.b * m);
+    }
+    for (var y = 0; y < rows; y++) for (var x = 0; x < cols; x++) {
+      var k = y * cols + x, c = chb[k];
+      if (!c) continue;
+      ctx.fillStyle = 'rgb(' + rb[k] + ',' + gb[k] + ',' + bb[k] + ')';
+      ctx.fillText(c, x * cw, y * ch);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  // ---------- caption ----------
+  var lines = ['para você, com todo o meu carinho', 'cada flor, uma batida do meu coração', 'você é a minha primavera', 'sempre seu, sempre com você'];
+  var li = 0, msg = document.getElementById('msg'), tx = document.getElementById('t');
+  function showLine() {
+    tx.textContent = lines[li % lines.length]; msg.classList.add('on');
+    setTimeout(function () { msg.classList.remove('on'); li++; setTimeout(showLine, 1300); }, 4200);
+  }
+  window.addEventListener('resize', resize);
+  resize(); showLine(); requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
